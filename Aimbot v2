@@ -1,0 +1,197 @@
+-- [[ CẤU HÌNH CƠ BẢN ]]
+local Settings = {
+    AimbotEnabled = true,        -- Bật/Tắt Aimbot mặc định
+    TeamCheck = false,           -- Bật true nếu không muốn ngắm vào đồng đội
+    WallCheck = true,            -- BẮT BUỘC: Bật true để chống ngắm xuyên tường
+    AimPart = "Head",            -- Bộ phận ngắm vào (Đầu)
+    Sensitivity = 0.3,           -- Tốc độ khóa tâm (0.1 -> 1. Càng cao càng dính chặt, 1 là khóa cứng ngay lập tức)
+    
+    -- Cấu hình vòng tròn FOV
+    FOVEnabled = true,           
+    FOVRadius = 130,             
+    FOVColor = Color3.fromRGB(0, 162, 255), -- Màu xanh lam (Blue)
+    FOVThickness = 1.5,          
+    FOVFilled = false            
+}
+
+-- [[ KHỞI TẠO BIẾN CỤC BỘ ]]
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- Khởi tạo vòng tròn FOV bằng Drawing API
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Visible = Settings.FOVEnabled
+FOVCircle.Radius = Settings.FOVRadius
+FOVCircle.Color = Settings.FOVColor
+FOVCircle.Thickness = Settings.FOVThickness
+FOVCircle.Filled = Settings.FOVFilled
+FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+-- [[ HÀM KIỂM TRA TƯỜNG (WALL CHECK) TỐI ƯU PIN ]]
+local function IsVisible(targetPart, character)
+    if not Settings.WallCheck then return true end
+    
+    local origin = Camera.CFrame.Position
+    local direction = targetPart.Position - origin
+    
+    local raycastParams = RaycastParams.new()
+    -- Loại bỏ nhân vật của mình và các phụ kiện của mục tiêu để không bị cản tia quét nhầm
+    raycastParams.FilterDescendantsInstances = {LocalPlayer.Character, character, targetPart.Parent}
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    raycastParams.IgnoreWater = true
+    
+    local result = Workspace:Raycast(origin, direction, raycastParams)
+    
+    -- Nếu tia đi thẳng không chạm gì hoặc trúng chính bộ phận của kẻ địch đó => Thấy được
+    if not result or result.Instance:IsDescendantOf(character) then
+        return true
+    end
+    return false
+end
+
+-- [[ HÀM TÌM KIẾM MỤC TIÊU ]]
+local function GetClosestPlayerInFOV()
+    local TopTarget = nil
+    local MaxDistance = Settings.FOVRadius
+    local ScreenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            if not Settings.TeamCheck or player.Team ~= LocalPlayer.Team then
+                local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+                if humanoid and humanoid.Health > 0 then
+                    
+                    -- Tìm kiếm linh hoạt bộ phận ngắm (Phòng trường hợp lỗi model R6/R15)
+                    local aimPart = player.Character:FindFirstChild(Settings.AimPart) or player.Character:FindFirstChild("HumanoidRootPart")
+                    if aimPart then
+                        local screenPosition, onScreen = Camera:WorldToViewportPoint(aimPart.Position)
+                        
+                        if onScreen then
+                            local mouseDistance = (Vector2.new(screenPosition.X, screenPosition.Y) - ScreenCenter).Magnitude
+                            
+                            -- Nếu nằm trong vòng tròn FOV và gần tâm nhất
+                            if mouseDistance < MaxDistance then
+                                -- Kiểm tra xem có bị khuất sau tường/vật cản không
+                                if IsVisible(aimPart, player.Character) then
+                                    MaxDistance = mouseDistance
+                                    TopTarget = aimPart
+                                end
+                            end
+                        end
+                    end
+                    
+                end
+            end
+        end
+    end
+    return TopTarget
+end
+
+-- [[ VÒNG LẶP HỆ THỐNG GHIM TÂM ]]
+RunService.RenderStepped:Connect(function()
+    if Settings.FOVEnabled and Settings.AimbotEnabled then
+        FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        FOVCircle.Radius = Settings.FOVRadius
+        FOVCircle.Visible = true
+    else
+        FOVCircle.Visible = false
+    end
+
+    if Settings.AimbotEnabled then
+        local CurrentTarget = GetClosestPlayerInFOV()
+        if CurrentTarget then
+            -- Khóa tâm siêu mượt mà không gây giật khựng khung hình
+            Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, CurrentTarget.Position), Settings.Sensitivity)
+        end
+    end
+end)
+
+-- [[ GIAO DIỆN MENU BẬT/TẮT (GUI) CHO MOBILE ]]
+-- Tạo Giao diện chính tách biệt giúp không ảnh hưởng fps
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DeltaAimbotMenu"
+ScreenGui.Parent = CoreGui
+ScreenGui.ResetOnSpawn = false
+
+-- Thân Menu chính (Main Frame)
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 220, 0, 180)
+MainFrame.Position = UDim2.new(0.05, 0, 0.3, 0) -- Nằm ở phía bên trái màn hình
+MainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true -- Bạn có thể dùng ngón tay kéo menu di chuyển khắp màn hình
+MainFrame.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 10)
+MainCorner.Parent = MainFrame
+
+-- Tiêu đề Menu
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 35)
+Title.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+Title.Text = "  AIMBOT MOBILE PRO"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Font = Enum.Font.SourceSansBold
+Title.TextSize = 16
+Title.Parent = MainFrame
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 10)
+TitleCorner.Parent = Title
+
+-- Hàm tạo các nút bật/tắt (Toggle Button) trong Menu
+local function CreateToggle(name, text, defaultVal, position, callback)
+    local Button = Instance.new("TextButton")
+    Button.Size = UDim2.new(0, 190, 0, 32)
+    Button.Position = position
+    Button.Font = Enum.Font.SourceSansBold
+    Button.TextSize = 14
+    Button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Button.Parent = MainFrame
+    
+    local BtnCorner = Instance.new("UICorner")
+    BtnCorner.CornerRadius = UDim.new(0, 6)
+    BtnCorner.Parent = Button
+
+    -- Hàm cập nhật màu sắc theo trạng thái On/Off
+    local function UpdateVisual(val)
+        if val then
+            Button.Text = text .. ": ON"
+            Button.BackgroundColor3 = Color3.fromRGB(0, 162, 255) -- Xanh lam khi bật
+        else
+            Button.Text = text .. ": OFF"
+            Button.BackgroundColor3 = Color3.fromRGB(60, 60, 60)  -- Xám khi tắt
+        end
+    end
+
+    local currentVal = defaultVal
+    UpdateVisual(currentVal)
+
+    Button.MouseButton1Click:Connect(function()
+        currentVal = not currentVal
+        UpdateVisual(currentVal)
+        callback(currentVal)
+    end)
+end
+
+-- Tạo các nút chức năng cụ thể xếp đều nhau bên trong Menu
+CreateToggle("Aimbot", "AIMBOT MASTER", Settings.AimbotEnabled, UDim2.new(0, 15, 0, 50), function(val)
+    Settings.AimbotEnabled = val
+end)
+
+CreateToggle("WallCheck", "WALL CHECK (TƯỜNG)", Settings.WallCheck, UDim2.new(0, 15, 0, 90), function(val)
+    Settings.WallCheck = val
+end)
+
+CreateToggle("TeamCheck", "TEAM CHECK (ĐỒNG ĐỘI)", Settings.TeamCheck, UDim2.new(0, 15, 0, 130), function(val)
+    Settings.TeamCheck = val
+end)
+
+print("Aimbot v3 (Menu + Wallcheck) đã tải thành công và tối ưu hoá thiết bị mượt mà!")
